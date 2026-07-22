@@ -42,6 +42,7 @@ import {
   Progress,
   Row,
   Segmented,
+  Select,
   Space,
   Spin,
   Tabs,
@@ -58,6 +59,7 @@ import {
   deleteDraft,
   deleteDraftAsset,
   fetchDraftAssets,
+  fetchAiPersonas,
   fetchDrafts,
   fetchGeneratedImageAssets,
   fetchSavedNote,
@@ -75,7 +77,7 @@ import {
 } from "../../../lib/api";
 import { formatShanghaiTime } from "../../../lib/time";
 import type { DraftAsset } from "../../../lib/api";
-import type { Draft, GeneratedImageAsset, SavedNote, UserImageFile } from "../../../types";
+import type { AiPersona, Draft, GeneratedImageAsset, SavedNote, UserImageFile } from "../../../types";
 
 const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -208,6 +210,8 @@ export function XhsDraftsPage() {
   const [titleOptions, setTitleOptions] = useState<string[]>([]);
   const [tagOptions, setTagOptions] = useState<string[]>([]);
   const [systemPrompt, setSystemPrompt] = useState("你是小红书内容创作助手，擅长写吸引人的标题和正文。");
+  const [personas, setPersonas] = useState<AiPersona[]>([]);
+  const [personaId, setPersonaId] = useState<number | null>(null);
   const [sourceNote, setSourceNote] = useState<SavedNote | null>(null);
   const [sourceAssets, setSourceAssets] = useState<DraftAsset[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -513,6 +517,7 @@ export function XhsDraftsPage() {
         topic: topic.trim(),
         reference,
         instruction,
+        persona_id: personaId,
       });
       upsertDraft(draft, "generate");
       setMessage(`已生成草稿 #${draft.id}，可继续编辑或送入发布中心。`);
@@ -533,7 +538,7 @@ export function XhsDraftsPage() {
     setRewritePreview(null);
     try {
       const saved = await updateDraft(selectedDraft.id, { title, body });
-      const rewritten = await rewriteDraftWithAi({ draft_id: saved.id, instruction: systemPrompt + "\n" + instruction });
+      const rewritten = await rewriteDraftWithAi({ draft_id: saved.id, instruction: systemPrompt + "\n" + instruction, persona_id: personaId });
       setRewritePreview(rewritten.body);
       setMessage("AI 改写完成，请在下方对比后决定是否采用。");
     } catch (err: unknown) {
@@ -565,7 +570,7 @@ export function XhsDraftsPage() {
     setIsPolishingTitles(true);
     clearStatus();
     try {
-      const result = await generateTitleOptions({ title, body, count: 5 });
+      const result = await generateTitleOptions({ title, body, count: 5, persona_id: personaId });
       setTitleOptions(result.items);
       setMessage("标题候选已生成。");
     } catch (err: unknown) {
@@ -584,7 +589,7 @@ export function XhsDraftsPage() {
     setIsPolishingTags(true);
     clearStatus();
     try {
-      const result = await generateTagOptions({ title, body, count: 8 });
+      const result = await generateTagOptions({ title, body, count: 8, persona_id: personaId });
       setTagOptions(result.items);
       setMessage("标签候选已生成。");
     } catch (err: unknown) {
@@ -619,6 +624,7 @@ export function XhsDraftsPage() {
 
   useEffect(() => {
     void loadDrafts();
+    void fetchAiPersonas().then((r) => setPersonas(r.items)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -934,6 +940,17 @@ export function XhsDraftsPage() {
         <Col xs={24} lg={6}>
           <div style={{ position: "sticky", top: 16, maxHeight: "calc(100vh - 120px)", overflowY: "auto" }}>
           <Card title="AI 助手" size="small">
+            <div style={{ marginBottom: 16 }}>
+              <Text type="secondary" style={{ fontSize: 12, display: "block", marginBottom: 6 }}>AI 博主人设（可选）</Text>
+              <Select
+                placeholder={personas.length ? "选择 AI 博主，生成/改写按人设输出" : "暂无 AI 博主，可前往「AI 博主」页面创建"}
+                value={personaId}
+                onChange={(v) => setPersonaId(v ?? null)}
+                options={personas.map((p) => ({ value: p.id, label: p.name }))}
+                allowClear
+                style={{ width: "100%" }}
+              />
+            </div>
             <Collapse
               size="small"
               style={{ marginBottom: 16 }}

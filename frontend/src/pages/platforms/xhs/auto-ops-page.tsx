@@ -38,12 +38,13 @@ import {
   createAutoTask,
   deleteAutoTask,
   fetchAccounts,
+  fetchAiPersonas,
   fetchAutoTasks,
   runAutoTask,
   updateAutoTask,
 } from "../../../lib/api";
 import { formatShanghaiTime } from "../../../lib/time";
-import type { AutoTask, AutoTaskRunResult, PlatformAccount } from "../../../types";
+import type { AiPersona, AutoTask, AutoTaskRunResult, PlatformAccount } from "../../../types";
 
 const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -72,6 +73,7 @@ const cardBodyStyle: React.CSSProperties = {
 export function AutoOpsPage() {
   const [tasks, setTasks] = useState<AutoTask[]>([]);
   const [pcAccounts, setPcAccounts] = useState<PlatformAccount[]>([]);
+  const [personas, setPersonas] = useState<AiPersona[]>([]);
   const [creatorAccounts, setCreatorAccounts] = useState<PlatformAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +86,7 @@ export function AutoOpsPage() {
   const [createPcAccountId, setCreatePcAccountId] = useState<number | null>(null);
   const [createCreatorAccountId, setCreateCreatorAccountId] = useState<number | null>(null);
   const [createInstruction, setCreateInstruction] = useState("");
+  const [createPersonaId, setCreatePersonaId] = useState<number | null>(null);
   const [createImagePolish, setCreateImagePolish] = useState(false);
   const [createImagePolishPrompt, setCreateImagePolishPrompt] = useState("");
   const [createScheduleType, setCreateScheduleType] = useState<string>("manual");
@@ -97,6 +100,7 @@ export function AutoOpsPage() {
   const [editName, setEditName] = useState("");
   const [editKeywords, setEditKeywords] = useState("");
   const [editInstruction, setEditInstruction] = useState("");
+  const [editPersonaId, setEditPersonaId] = useState<number | null>(null);
   const [editImagePolish, setEditImagePolish] = useState(false);
   const [editImagePolishPrompt, setEditImagePolishPrompt] = useState("");
   const [editScheduleType, setEditScheduleType] = useState("manual");
@@ -120,11 +124,13 @@ export function AutoOpsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const [tasksRes, accountsRes] = await Promise.all([
+      const [tasksRes, accountsRes, personasRes] = await Promise.all([
         fetchAutoTasks(),
         fetchAccounts("xhs"),
+        fetchAiPersonas().catch(() => ({ items: [] as AiPersona[] })),
       ]);
       setTasks(tasksRes.items);
+      setPersonas(personasRes.items);
       setPcAccounts(accountsRes.filter((a) => a.sub_type === "pc"));
       setCreatorAccounts(accountsRes.filter((a) => a.sub_type === "creator"));
     } catch {
@@ -154,6 +160,7 @@ export function AutoOpsPage() {
         pc_account_id: createPcAccountId,
         creator_account_id: createCreatorAccountId,
         ai_instruction: createInstruction,
+        persona_id: createPersonaId,
         image_polish_enabled: createImagePolish,
         image_polish_prompt: createImagePolishPrompt,
         schedule_type: createScheduleType as "manual" | "daily" | "weekly" | "interval",
@@ -168,6 +175,7 @@ export function AutoOpsPage() {
       setCreatePcAccountId(null);
       setCreateCreatorAccountId(null);
       setCreateInstruction("");
+      setCreatePersonaId(null);
       setCreateImagePolish(false);
       setCreateImagePolishPrompt("");
       setCreateScheduleType("manual");
@@ -232,6 +240,7 @@ export function AutoOpsPage() {
     setEditName(task.name);
     setEditKeywords((task.keywords || []).join("\n"));
     setEditInstruction(task.ai_instruction);
+    setEditPersonaId(task.persona_id ?? null);
     setEditImagePolish(task.image_polish_enabled ?? false);
     setEditImagePolishPrompt(task.image_polish_prompt || "");
     setEditScheduleType(task.schedule_type || "manual");
@@ -251,6 +260,7 @@ export function AutoOpsPage() {
         name: editName.trim() || undefined,
         keywords: keywords.length > 0 ? keywords : undefined,
         ai_instruction: editInstruction,
+        persona_id: editPersonaId ?? 0,
         image_polish_enabled: editImagePolish,
         image_polish_prompt: editImagePolishPrompt,
         schedule_type: editScheduleType as "manual" | "daily" | "weekly" | "interval",
@@ -266,6 +276,11 @@ export function AutoOpsPage() {
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function personaName(personaId?: number | null): string {
+    if (!personaId) return "";
+    return personas.find((p) => p.id === personaId)?.name || `#${personaId}`;
   }
 
   function scheduleDesc(task: AutoTask): string {
@@ -396,10 +411,11 @@ export function AutoOpsPage() {
                   </div>
                 )}
 
-                {/* Image polish badge */}
-                {task.image_polish_enabled && (
+                {/* Persona / image polish badges */}
+                {(task.persona_id || task.image_polish_enabled) && (
                   <div style={{ marginBottom: 8 }}>
-                    <Tag color="purple">图片 AI 润色</Tag>
+                    {task.persona_id && <Tag color="geekblue">AI 博主：{personaName(task.persona_id)}</Tag>}
+                    {task.image_polish_enabled && <Tag color="purple">图片 AI 润色</Tag>}
                   </div>
                 )}
 
@@ -561,6 +577,16 @@ export function AutoOpsPage() {
                 </Form.Item>
               </Col>
             </Row>
+            <Form.Item label="AI 博主（可选）" tooltip="绑定后，AI 改写、标题和标签都会按该博主的人设与语气输出。可在「AI 博主」页面创建。">
+              <Select
+                placeholder={personas.length ? "选择 AI 博主人设" : "暂无 AI 博主，可前往「AI 博主」页面创建"}
+                value={createPersonaId}
+                onChange={(v) => setCreatePersonaId(v ?? null)}
+                options={personas.map((p) => ({ value: p.id, label: p.name }))}
+                allowClear
+              />
+            </Form.Item>
+
             <Form.Item label="AI 改写指令（可选）">
               <TextArea
                 placeholder="如：改写为种草风格，加入个人体验感受，适合 25-35 岁女性阅读"
@@ -674,6 +700,15 @@ export function AutoOpsPage() {
               value={editKeywords}
               onChange={(e) => setEditKeywords(e.target.value)}
               rows={3}
+            />
+          </Form.Item>
+          <Form.Item label="AI 博主">
+            <Select
+              placeholder={personas.length ? "选择 AI 博主人设" : "暂无 AI 博主"}
+              value={editPersonaId}
+              onChange={(v) => setEditPersonaId(v ?? null)}
+              options={personas.map((p) => ({ value: p.id, label: p.name }))}
+              allowClear
             />
           </Form.Item>
           <Form.Item label="AI 改写指令">

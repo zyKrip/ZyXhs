@@ -20,6 +20,7 @@ class AutoTask(Base):
     pc_account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
     creator_account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
     ai_instruction: Mapped[str] = mapped_column(Text, default="")
+    persona_id: Mapped[Optional[int]] = mapped_column(ForeignKey("ai_personas.id"), nullable=True)
     image_polish_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     image_polish_prompt: Mapped[str] = mapped_column(Text, default="")
     schedule_type: Mapped[str] = mapped_column(String(32), default="manual")

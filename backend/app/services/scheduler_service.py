@@ -514,8 +514,16 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
     try:
         model_config, api_key = _get_text_model_for_user(db, task.user_id)
         if model_config:
+            from backend.app.models import AiPersona
+            from backend.app.services.ai_service import build_persona_prompt
+
             client = OpenAICompatibleTextClient()
             instruction = task.ai_instruction or "改写为原创小红书笔记"
+            persona_prompt = ""
+            if task.persona_id:
+                persona = db.get(AiPersona, task.persona_id)
+                if persona and persona.user_id == task.user_id:
+                    persona_prompt = build_persona_prompt(persona)
             if (draft.body or "").strip():
                 draft.body = client.rewrite_note(
                     model_config=model_config,
@@ -523,6 +531,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
                     title=draft.title,
                     body=draft.body,
                     instruction=instruction,
+                    persona=persona_prompt,
                 )
             else:
                 # Rewriting empty text makes the model ask for the source instead —
@@ -533,6 +542,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
                     topic=draft.title or keyword,
                     reference="",
                     instruction=instruction,
+                    persona=persona_prompt,
                 )
                 if generated.get("body"):
                     draft.body = generated["body"]
@@ -543,6 +553,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
                     title=draft.title,
                     body=draft.body,
                     count=1,
+                    persona=persona_prompt,
                 )
                 if titles:
                     draft.title = titles[0]
@@ -555,6 +566,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
                     title=draft.title,
                     body=draft.body,
                     count=5,
+                    persona=persona_prompt,
                 )
                 if topic_tags:
                     draft.tags = [{"id": "", "name": tag} for tag in topic_tags]

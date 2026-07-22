@@ -4400,7 +4400,7 @@ def test_ai_rewrite_note_uses_default_text_model_and_updates_owned_draft(tmp_pat
         def __init__(self):
             self.calls = []
 
-        def rewrite_note(self, *, model_config, api_key, title, body, instruction):
+        def rewrite_note(self, *, model_config, api_key, title, body, instruction, persona=""):
             self.calls.append(
                 {
                     "model_name": model_config.model_name,
@@ -4500,22 +4500,22 @@ def test_ai_text_generation_endpoints_use_default_model_and_create_tasks(tmp_pat
         def __init__(self):
             self.calls = []
 
-        def rewrite_note(self, *, model_config, api_key, title, body, instruction):
+        def rewrite_note(self, *, model_config, api_key, title, body, instruction, persona=""):
             raise AssertionError("rewrite_note should not be called")
 
-        def generate_note(self, *, model_config, api_key, topic, reference, instruction):
+        def generate_note(self, *, model_config, api_key, topic, reference, instruction, persona=""):
             self.calls.append(("generate_note", model_config.model_name, api_key, topic, reference, instruction))
             return {"title": f"{topic} 标题", "body": f"{topic} 正文 {reference} {instruction}".strip()}
 
-        def generate_titles(self, *, model_config, api_key, title, body, count):
+        def generate_titles(self, *, model_config, api_key, title, body, count, persona=""):
             self.calls.append(("generate_titles", model_config.model_name, api_key, title, body, count))
             return ["标题 A", "标题 B"][:count]
 
-        def generate_tags(self, *, model_config, api_key, title, body, count):
+        def generate_tags(self, *, model_config, api_key, title, body, count, persona=""):
             self.calls.append(("generate_tags", model_config.model_name, api_key, title, body, count))
             return ["低卡", "早餐", "通勤"][:count]
 
-        def polish_text(self, *, model_config, api_key, text, instruction):
+        def polish_text(self, *, model_config, api_key, text, instruction, persona=""):
             self.calls.append(("polish_text", model_config.model_name, api_key, text, instruction))
             return f"润色：{text} / {instruction}"
 
@@ -6728,3 +6728,65 @@ def test_creator_adapter_post_note_skips_unresolved_topics(monkeypatch):
     assert tag_names == ["存在的话题"]
     assert "#存在的话题[话题]#" in sent["common"]["desc"]
     assert "不存在的话题" not in sent["common"]["desc"]
+
+
+def test_build_persona_prompt_composes_fields():
+    from backend.app.services.ai_service import build_persona_prompt
+
+    class P:
+        name = "轻食主理人小满"
+        bio = "95 后减脂餐博主"
+        tone = "亲切自然"
+        audience = "25-35 岁上班族女性"
+        extra_instruction = "结尾抛互动问题"
+
+    prompt = build_persona_prompt(P())
+    assert "轻食主理人小满" in prompt
+    assert "人设定位：95 后减脂餐博主" in prompt
+    assert "语气风格：亲切自然" in prompt
+    assert "目标受众：25-35 岁上班族女性" in prompt
+    assert "创作要求：结尾抛互动问题" in prompt
+
+    assert build_persona_prompt(None) == ""
+
+
+def test_ai_persona_crud_and_auto_task_binding(tmp_path):
+    get_db = _override_database(tmp_path)
+    try:
+        register = client.post("/api/auth/register", json={"username": "persona_user", "password": "secret123"})
+        assert register.status_code == 200
+        headers = {"Authorization": f"Bearer {register.json()['access_token']}"}
+
+        created = client.post(
+            "/api/ai/personas",
+            json={"name": "小满", "bio": "减脂餐博主", "tone": "亲切", "audience": "上班族", "extra_instruction": "多用 emoji"},
+            headers=headers,
+        )
+        assert created.status_code == 200
+        persona = created.json()
+        assert persona["name"] == "小满"
+
+        listing = client.get("/api/ai/personas", headers=headers)
+        assert listing.status_code == 200
+        assert [p["id"] for p in listing.json()["items"]] == [persona["id"]]
+
+        updated = client.patch(
+            f"/api/ai/personas/{persona['id']}",
+            json={"tone": "活泼犀利"},
+            headers=headers,
+        )
+        assert updated.status_code == 200
+        assert updated.json()["tone"] == "活泼犀利"
+        assert updated.json()["bio"] == "减脂餐博主"
+
+        # other users cannot see or edit it
+        other = client.post("/api/auth/register", json={"username": "other_user", "password": "secret123"})
+        other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
+        assert client.get("/api/ai/personas", headers=other_headers).json()["items"] == []
+        assert client.patch(f"/api/ai/personas/{persona['id']}", json={"name": "x"}, headers=other_headers).status_code == 404
+
+        deleted = client.delete(f"/api/ai/personas/{persona['id']}", headers=headers)
+        assert deleted.status_code == 200
+        assert client.get("/api/ai/personas", headers=headers).json()["items"] == []
+    finally:
+        app.dependency_overrides.pop(get_db, None)

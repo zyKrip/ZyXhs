@@ -362,6 +362,7 @@ export type ModelConfigPayload = {
 export type RewriteDraftPayload = {
   draft_id: number;
   instruction?: string;
+  persona_id?: number | null;
 };
 
 export type GenerateNotePayload = {
@@ -369,23 +370,45 @@ export type GenerateNotePayload = {
   topic: string;
   reference?: string;
   instruction?: string;
+  persona_id?: number | null;
 };
 
 export type GenerateTitlePayload = {
   title?: string;
   body: string;
   count?: number;
+  persona_id?: number | null;
 };
 
 export type GenerateTagsPayload = {
   title?: string;
   body: string;
   count?: number;
+  persona_id?: number | null;
 };
 
 export type PolishTextPayload = {
   text: string;
   instruction?: string;
+  persona_id?: number | null;
+};
+
+export type AiPersona = {
+  id: number;
+  name: string;
+  bio: string;
+  tone: string;
+  audience: string;
+  extra_instruction: string;
+  created_at: string;
+};
+
+export type AiPersonaPayload = {
+  name: string;
+  bio?: string;
+  tone?: string;
+  audience?: string;
+  extra_instruction?: string;
 };
 
 export type GeneratedImageAsset = {
@@ -649,6 +672,7 @@ export type AutoTask = {
   pc_account_id: number;
   creator_account_id: number;
   ai_instruction: string;
+  persona_id?: number | null;
   image_polish_enabled: boolean;
   image_polish_prompt: string;
   status: "active" | "paused" | "completed" | string;
@@ -668,6 +692,7 @@ export type AutoTaskCreatePayload = {
   pc_account_id: number;
   creator_account_id: number;
   ai_instruction?: string;
+  persona_id?: number | null;
   image_polish_enabled?: boolean;
   image_polish_prompt?: string;
   schedule_type?: "manual" | "daily" | "weekly" | "interval";
@@ -680,6 +705,7 @@ export type AutoTaskUpdatePayload = {
   name?: string;
   keywords?: string[];
   ai_instruction?: string;
+  persona_id?: number | null;
   image_polish_enabled?: boolean;
   image_polish_prompt?: string;
   status?: "active" | "paused" | "completed";

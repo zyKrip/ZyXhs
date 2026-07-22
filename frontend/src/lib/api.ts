@@ -3,6 +3,8 @@ import { message } from "antd";
 
 import { fallbackPlatforms } from "./platforms";
 import type {
+  AiPersona,
+  AiPersonaPayload,
   AuthPayload,
   AutoTask,
   AutoTaskCreatePayload,
@@ -512,6 +514,26 @@ export async function reorderDraftAssets(draftId: number, assetIds: number[]): P
 
 export async function sendDraftToPublish(draftId: number, payload: SendDraftToPublishPayload): Promise<PublishJob> {
   const response = await http.post<PublishJob>(`/drafts/${draftId}/send-to-publish`, payload);
+  return response.data;
+}
+
+export async function fetchAiPersonas(): Promise<{ items: AiPersona[] }> {
+  const response = await http.get<{ items: AiPersona[] }>("/ai/personas");
+  return response.data;
+}
+
+export async function createAiPersona(payload: AiPersonaPayload): Promise<AiPersona> {
+  const response = await http.post<AiPersona>("/ai/personas", payload);
+  return response.data;
+}
+
+export async function updateAiPersona(personaId: number, payload: Partial<AiPersonaPayload>): Promise<AiPersona> {
+  const response = await http.patch<AiPersona>(`/ai/personas/${personaId}`, payload);
+  return response.data;
+}
+
+export async function deleteAiPersona(personaId: number): Promise<{ id: number; status: string }> {
+  const response = await http.delete<{ id: number; status: string }>(`/ai/personas/${personaId}`);
   return response.data;
 }
 

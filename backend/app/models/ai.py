@@ -27,6 +27,19 @@ class ModelConfig(Base):
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class AiPersona(Base):
+    __tablename__ = "ai_personas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    bio: Mapped[str] = mapped_column(Text, default="")
+    tone: Mapped[str] = mapped_column(String(512), default="")
+    audience: Mapped[str] = mapped_column(String(512), default="")
+    extra_instruction: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=shanghai_now)
+
+
 class AiDraft(Base):
     __tablename__ = "ai_drafts"
 

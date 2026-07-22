@@ -11,9 +11,15 @@ from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.deps import get_current_user
 from backend.app.core.security import decrypt_text
-from backend.app.models import AiDraft, AiGeneratedAsset, ModelConfig, Task, User
+from backend.app.models import AiDraft, AiGeneratedAsset, AiPersona, ModelConfig, Task, User
 from backend.app.schemas.common import paginated
-from backend.app.services.ai_service import ImageAiClient, OpenAICompatibleImageClient, OpenAICompatibleTextClient, TextAiClient
+from backend.app.services.ai_service import (
+    ImageAiClient,
+    OpenAICompatibleImageClient,
+    OpenAICompatibleTextClient,
+    TextAiClient,
+    build_persona_prompt,
+)
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -21,6 +27,7 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 class RewriteNoteRequest(BaseModel):
     draft_id: int
     instruction: str = Field(default="", max_length=800)
+    persona_id: Optional[int] = None
 
 
 class GenerateNoteRequest(BaseModel):
@@ -28,23 +35,27 @@ class GenerateNoteRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=300)
     reference: str = Field(default="", max_length=4000)
     instruction: str = Field(default="", max_length=1000)
+    persona_id: Optional[int] = None
 
 
 class GenerateTitleRequest(BaseModel):
     title: str = Field(default="", max_length=300)
     body: str = Field(min_length=1, max_length=6000)
     count: int = Field(default=5, ge=1, le=10)
+    persona_id: Optional[int] = None
 
 
 class GenerateTagsRequest(BaseModel):
     title: str = Field(default="", max_length=300)
     body: str = Field(min_length=1, max_length=6000)
     count: int = Field(default=8, ge=1, le=20)
+    persona_id: Optional[int] = None
 
 
 class PolishTextRequest(BaseModel):
     text: str = Field(min_length=1, max_length=6000)
     instruction: str = Field(default="", max_length=800)
+    persona_id: Optional[int] = None
 
 
 class GenerateCoverRequest(BaseModel):
@@ -71,6 +82,17 @@ def get_text_ai_client() -> TextAiClient:
 
 def get_image_ai_client() -> ImageAiClient:
     return OpenAICompatibleImageClient()
+
+
+def _persona_prompt(db: Session, current_user: User, persona_id: Optional[int]) -> str:
+    if not persona_id:
+        return ""
+    persona = db.scalars(
+        select(AiPersona).where(AiPersona.id == persona_id, AiPersona.user_id == current_user.id)
+    ).first()
+    if persona is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+    return build_persona_prompt(persona)
 
 
 def _serialize_draft(draft: AiDraft) -> dict:
@@ -223,6 +245,7 @@ def rewrite_note(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found")
 
     model_config, api_key = _text_model_context(db, current_user)
+    persona_prompt = _persona_prompt(db, current_user, payload.persona_id)
     task, rewritten_body = _recorded_text_task(
         db=db,
         current_user=current_user,
@@ -235,6 +258,7 @@ def rewrite_note(
             title=draft.title,
             body=draft.body,
             instruction=payload.instruction,
+            persona=persona_prompt,
         ),
     )
     draft.body = rewritten_body
@@ -252,6 +276,7 @@ def generate_note(
     text_ai_client: TextAiClient = Depends(get_text_ai_client),
 ):
     model_config, api_key = _text_model_context(db, current_user)
+    persona_prompt = _persona_prompt(db, current_user, payload.persona_id)
     task, result = _recorded_text_task(
         db=db,
         current_user=current_user,
@@ -264,6 +289,7 @@ def generate_note(
             topic=payload.topic,
             reference=payload.reference,
             instruction=payload.instruction,
+            persona=persona_prompt,
         ),
     )
     draft = AiDraft(
@@ -300,6 +326,7 @@ def generate_title(
             title=payload.title,
             body=payload.body,
             count=payload.count,
+            persona=_persona_prompt(db, current_user, payload.persona_id),
         ),
     )
     task.payload = {**(task.payload or {}), "result_count": len(items)}
@@ -327,6 +354,7 @@ def generate_tags(
             title=payload.title,
             body=payload.body,
             count=payload.count,
+            persona=_persona_prompt(db, current_user, payload.persona_id),
         ),
     )
     task.payload = {**(task.payload or {}), "result_count": len(items)}
@@ -353,6 +381,7 @@ def polish_text(
             api_key=api_key,
             text=payload.text,
             instruction=payload.instruction,
+            persona=_persona_prompt(db, current_user, payload.persona_id),
         ),
     )
     task.payload = {**(task.payload or {}), "result_length": len(text)}

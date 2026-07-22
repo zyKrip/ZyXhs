@@ -11,6 +11,28 @@ from backend.app.models import ModelConfig
 
 DEFAULT_IMAGE_POLISH_PROMPT = "在保持原图主体、构图和文字内容不变的前提下，提升画面清晰度、色彩和光影质感，使整体更符合小红书精致风格"
 
+
+def build_persona_prompt(persona) -> str:
+    """Compose an AiPersona ORM object into a system-prompt prefix ('' when None)."""
+    if persona is None:
+        return ""
+    parts = [f"你现在以小红书博主「{persona.name}」的身份进行创作。"]
+    if (persona.bio or "").strip():
+        parts.append(f"人设定位：{persona.bio.strip()}")
+    if (persona.tone or "").strip():
+        parts.append(f"语气风格：{persona.tone.strip()}")
+    if (persona.audience or "").strip():
+        parts.append(f"目标受众：{persona.audience.strip()}")
+    if (persona.extra_instruction or "").strip():
+        parts.append(f"创作要求：{persona.extra_instruction.strip()}")
+    parts.append("所有输出必须符合这个博主的人设、语气和受众偏好。")
+    return "\n".join(parts)
+
+
+def _with_persona(system_prompt: str, persona: str) -> str:
+    persona = (persona or "").strip()
+    return f"{persona}\n\n{system_prompt}" if persona else system_prompt
+
 _TITLE_MARKER_RE = re.compile(r"^\s*[#>\-*\s]*(?:\*\*)?标题(?:\*\*)?\s*[:：]\s*(.*)$")
 _BODY_MARKER_RE = re.compile(r"(?:^|\n)\s*[#>\-*\s]*(?:\*\*)?正文(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*\n?")
 
@@ -85,6 +107,7 @@ class TextAiClient(Protocol):
         title: str,
         body: str,
         instruction: str,
+        persona: str = "",
     ) -> str:
         ...
 
@@ -96,6 +119,7 @@ class TextAiClient(Protocol):
         topic: str,
         reference: str,
         instruction: str,
+        persona: str = "",
     ) -> dict[str, str]:
         ...
 
@@ -107,6 +131,7 @@ class TextAiClient(Protocol):
         title: str,
         body: str,
         count: int,
+        persona: str = "",
     ) -> list[str]:
         ...
 
@@ -118,6 +143,7 @@ class TextAiClient(Protocol):
         title: str,
         body: str,
         count: int,
+        persona: str = "",
     ) -> list[str]:
         ...
 
@@ -128,6 +154,7 @@ class TextAiClient(Protocol):
         api_key: str,
         text: str,
         instruction: str,
+        persona: str = "",
     ) -> str:
         ...
 
@@ -278,13 +305,15 @@ class OpenAICompatibleTextClient:
         title: str,
         body: str,
         instruction: str,
+        persona: str = "",
     ) -> str:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt=(
+            system_prompt=_with_persona(
                 "你是小红书内容运营编辑，负责在保留事实的前提下改写成自然、可发布的种草笔记。"
-                "只输出改写后的正文文本，不要输出标题，也不要输出「标题：」「正文：」等任何标记或额外说明。"
+                "只输出改写后的正文文本，不要输出标题，也不要输出「标题：」「正文：」等任何标记或额外说明。",
+                persona,
             ),
             user_prompt=(
                 f"改写要求：{instruction or '提升表达、增强小红书语感'}\n\n"
@@ -303,11 +332,12 @@ class OpenAICompatibleTextClient:
         topic: str,
         reference: str,
         instruction: str,
+        persona: str = "",
     ) -> dict[str, str]:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书内容策划，输出可发布的标题和正文。",
+            system_prompt=_with_persona("你是小红书内容策划，输出可发布的标题和正文。", persona),
             user_prompt=(
                 "请生成一篇小红书笔记，格式必须是：\n标题：...\n正文：...\n\n"
                 f"选题：{topic}\n参考材料：{reference or '无'}\n要求：{instruction or '自然、有信息密度'}"
@@ -324,11 +354,12 @@ class OpenAICompatibleTextClient:
         title: str,
         body: str,
         count: int,
+        persona: str = "",
     ) -> list[str]:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书标题优化专家。只输出标题本身，每行一个，不要编号或「标题：」等前缀。",
+            system_prompt=_with_persona("你是小红书标题优化专家。只输出标题本身，每行一个，不要编号或「标题：」等前缀。", persona),
             user_prompt=f"请给出 {count} 个小红书标题，每行一个。\n原标题：{title}\n正文：{body}",
         )
         items = []
@@ -346,11 +377,12 @@ class OpenAICompatibleTextClient:
         title: str,
         body: str,
         count: int,
+        persona: str = "",
     ) -> list[str]:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书 SEO 和话题标签专家。",
+            system_prompt=_with_persona("你是小红书 SEO 和话题标签专家。", persona),
             user_prompt=f"请给出 {count} 个小红书话题标签，只输出标签，用逗号或换行分隔。\n标题：{title}\n正文：{body}",
         )
         separators = content.replace("，", ",").replace("\n", ",").split(",")
@@ -363,11 +395,12 @@ class OpenAICompatibleTextClient:
         api_key: str,
         text: str,
         instruction: str,
+        persona: str = "",
     ) -> str:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书正文润色编辑。只输出润色后的文本，不要输出「标题：」「正文：」等任何标记或额外说明。",
+            system_prompt=_with_persona("你是小红书正文润色编辑。只输出润色后的文本，不要输出「标题：」「正文：」等任何标记或额外说明。", persona),
             user_prompt=f"润色要求：{instruction or '更自然、清晰、有种草感'}\n\n原文：\n{text}",
         )
         _, polished = extract_title_and_body(content)

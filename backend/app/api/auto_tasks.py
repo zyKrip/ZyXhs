@@ -22,6 +22,7 @@ from backend.app.core.time import shanghai_now
 from backend.app.models import (
     AccountCookieVersion,
     AiDraft,
+    AiPersona,
     AutoTask,
     ModelConfig,
     PlatformAccount,
@@ -34,6 +35,7 @@ from backend.app.schemas.common import paginated
 from backend.app.services.ai_service import (
     OpenAICompatibleImageClient,
     OpenAICompatibleTextClient,
+    build_persona_prompt,
     clean_title_text,
     polish_image_urls,
 )
@@ -47,6 +49,7 @@ class AutoTaskCreateRequest(BaseModel):
     pc_account_id: int
     creator_account_id: int
     ai_instruction: str = Field(default="", max_length=2000)
+    persona_id: Optional[int] = None
     image_polish_enabled: bool = False
     image_polish_prompt: str = Field(default="", max_length=2000)
     schedule_type: str = Field(default="manual", pattern="^(manual|daily|weekly|interval)$")
@@ -59,6 +62,7 @@ class AutoTaskUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     keywords: Optional[list[str]] = None
     ai_instruction: Optional[str] = Field(default=None, max_length=2000)
+    persona_id: Optional[int] = Field(default=None, description="0 clears the binding")
     image_polish_enabled: Optional[bool] = None
     image_polish_prompt: Optional[str] = Field(default=None, max_length=2000)
     status: Optional[str] = Field(default=None, pattern="^(active|paused|completed)$")
@@ -77,6 +81,7 @@ def _serialize_auto_task(task: AutoTask) -> dict[str, Any]:
         "pc_account_id": task.pc_account_id,
         "creator_account_id": task.creator_account_id,
         "ai_instruction": task.ai_instruction,
+        "persona_id": task.persona_id,
         "image_polish_enabled": bool(task.image_polish_enabled),
         "image_polish_prompt": task.image_polish_prompt or "",
         "status": task.status,
@@ -126,6 +131,15 @@ def _get_account_cookies(db: Session, account_id: int) -> str:
     if cookie_version is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Account has no cookies")
     return _cookies_to_string(decrypt_text(cookie_version.encrypted_cookies))
+
+
+def _get_owned_persona_or_400(db: Session, current_user: User, persona_id: int) -> AiPersona:
+    persona = db.scalars(
+        select(AiPersona).where(AiPersona.id == persona_id, AiPersona.user_id == current_user.id)
+    ).first()
+    if persona is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+    return persona
 
 
 def _enrich_note_with_detail(adapter, note: dict[str, Any]) -> dict[str, Any]:
@@ -201,6 +215,8 @@ def create_auto_task(
 ):
     _verify_account_ownership(db, current_user, payload.pc_account_id, "pc")
     _verify_account_ownership(db, current_user, payload.creator_account_id, "creator")
+    if payload.persona_id:
+        _get_owned_persona_or_400(db, current_user, payload.persona_id)
 
     auto_task = AutoTask(
         user_id=current_user.id,
@@ -209,6 +225,7 @@ def create_auto_task(
         pc_account_id=payload.pc_account_id,
         creator_account_id=payload.creator_account_id,
         ai_instruction=payload.ai_instruction,
+        persona_id=payload.persona_id or None,
         image_polish_enabled=payload.image_polish_enabled,
         image_polish_prompt=payload.image_polish_prompt,
         schedule_type=payload.schedule_type,
@@ -239,6 +256,12 @@ def update_auto_task(
         auto_task.keywords = payload.keywords
     if payload.ai_instruction is not None:
         auto_task.ai_instruction = payload.ai_instruction
+    if payload.persona_id is not None:
+        if payload.persona_id:
+            _get_owned_persona_or_400(db, current_user, payload.persona_id)
+            auto_task.persona_id = payload.persona_id
+        else:
+            auto_task.persona_id = None
     if payload.image_polish_enabled is not None:
         auto_task.image_polish_enabled = payload.image_polish_enabled
     if payload.image_polish_prompt is not None:
@@ -392,6 +415,12 @@ def run_auto_task(
 
     api_key = decrypt_text(model_config.encrypted_api_key) if model_config.encrypted_api_key else ""
     text_client = OpenAICompatibleTextClient()
+    persona_prompt = ""
+    if auto_task.persona_id:
+        persona = db.scalars(
+            select(AiPersona).where(AiPersona.id == auto_task.persona_id, AiPersona.user_id == current_user.id)
+        ).first()
+        persona_prompt = build_persona_prompt(persona)
 
     try:
         if draft.body.strip():
@@ -401,6 +430,7 @@ def run_auto_task(
                 title=draft.title,
                 body=draft.body,
                 instruction=auto_task.ai_instruction or "改写为原创小红书笔记，保持核心信息，提升表达和语感",
+                persona=persona_prompt,
             )
         else:
             # No body text available even after the detail fetch — asking the model
@@ -412,6 +442,7 @@ def run_auto_task(
                 topic=draft.title or keyword,
                 reference="",
                 instruction=auto_task.ai_instruction or "自然、有信息密度的小红书种草笔记",
+                persona=persona_prompt,
             )
             rewritten_body = generated.get("body") or ""
             if not rewritten_body:
@@ -429,7 +460,7 @@ def run_auto_task(
         rewritten_title = text_client._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书标题创作专家。",
+            system_prompt=(persona_prompt + "\n\n" if persona_prompt else "") + "你是小红书标题创作专家。",
             user_prompt=f"为以下小红书笔记改写一个吸引人的标题（15字以内）：\n\n原标题：{draft.title}\n\n正文：{draft.body[:200]}",
             temperature=0.8,
         )
@@ -446,6 +477,7 @@ def run_auto_task(
             title=draft.title,
             body=draft.body,
             count=5,
+            persona=persona_prompt,
         )
     except Exception:
         pass

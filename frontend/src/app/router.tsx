@@ -19,6 +19,7 @@ import { XhsDraftsPage } from "../pages/platforms/xhs/rewrite-page";
 import { XhsKeywordsPage } from "../pages/platforms/xhs/keywords-page";
 import { XhsLibraryPage } from "../pages/platforms/xhs/library-page";
 import { XhsMonitoringPage } from "../pages/platforms/xhs/monitoring-page";
+import { XhsPersonasPage } from "../pages/platforms/xhs/personas-page";
 import { XhsImageStudioPage } from "../pages/platforms/xhs/image-studio-page";
 import { XhsPublishPage } from "../pages/platforms/xhs/publish-page";
 import { XhsVideoStudioPage } from "../pages/platforms/xhs/video-studio-page";
@@ -72,6 +73,7 @@ export function AppRouter() {
           <Route path="/platforms/xhs/image-studio" element={<XhsImageStudioPage />} />
           <Route path="/platforms/xhs/video-studio" element={<XhsVideoStudioPage />} />
           <Route path="/platforms/xhs/publish" element={<XhsPublishPage />} />
+          <Route path="/platforms/xhs/personas" element={<XhsPersonasPage />} />
           <Route path="/platforms/xhs/auto-ops" element={<AutoOpsPage />} />
           <Route path="/platforms/xhs/:section" element={<XhsSectionPage />} />
           <Route path="/tasks" element={<TaskCenterPage />} />

@@ -17,6 +17,7 @@ import {
   SearchOutlined,
   SendOutlined,
   SettingOutlined,
+  IdcardOutlined,
   ThunderboltOutlined,
   StarOutlined,
   SunOutlined,
@@ -64,6 +65,7 @@ const mainNavItems: MenuProps["items"] = [
   { key: "/platforms/xhs/library", icon: <DatabaseOutlined />, label: "内容库" },
   { key: "/platforms/xhs/drafts", icon: <FileTextOutlined />, label: "草稿工坊" },
   { key: "/platforms/xhs/publish", icon: <SendOutlined />, label: "发布中心" },
+  { key: "/platforms/xhs/personas", icon: <IdcardOutlined />, label: "AI 博主" },
   { key: "/platforms/xhs/auto-ops", icon: <ThunderboltOutlined />, label: "自动运营" },
 ];
 
