@@ -137,6 +137,10 @@ class XHSLoginApi:
         }
 
     def check_qrcode_status(self, qr_id, code, cookies):
+        result = self.check_qrcode_status_detail(qr_id, code, cookies)
+        return result['success'], result['message'], result['cookies']
+
+    def check_qrcode_status_detail(self, qr_id, code, cookies):
         api = '/api/qrcode/userinfo'
         data = {"qrId": qr_id, "code": code}
 
@@ -151,8 +155,19 @@ class XHSLoginApi:
 
         res = resp.json()
         status = (res.get('data') or {}).get('codeStatus')
+        if isinstance(status, str):
+            try:
+                status = int(status.strip())
+            except ValueError:
+                pass
         if status is None:
-            return False, res.get('msg', '二维码状态响应缺少 codeStatus'), cookies
+            return {
+                'success': False,
+                'message': res.get('msg', '二维码状态响应缺少 codeStatus'),
+                'cookies': cookies,
+                'raw_status': None,
+                'raw_response': res,
+            }
 
         if status == 2:
             cookies = self._login_by_qrcode_status(qr_id, code, cookies)
@@ -164,7 +179,13 @@ class XHSLoginApi:
             3: (False, '二维码已过期'),
         }
         success, msg = status_map.get(status, (False, f'未知状态: {status}'))
-        return success, msg, cookies
+        return {
+            'success': success,
+            'message': msg,
+            'cookies': cookies,
+            'raw_status': status,
+            'raw_response': res,
+        }
 
     def _login_by_qrcode_status(self, qr_id, code, cookies):
         api = '/api/sns/web/v1/login/qrcode/status'

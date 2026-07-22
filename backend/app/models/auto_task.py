@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -20,6 +20,8 @@ class AutoTask(Base):
     pc_account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
     creator_account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"))
     ai_instruction: Mapped[str] = mapped_column(Text, default="")
+    image_polish_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    image_polish_prompt: Mapped[str] = mapped_column(Text, default="")
     schedule_type: Mapped[str] = mapped_column(String(32), default="manual")
     schedule_time: Mapped[str] = mapped_column(String(32), default="09:00")
     schedule_days: Mapped[str] = mapped_column(String(64), default="")

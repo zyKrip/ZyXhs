@@ -29,7 +29,12 @@ from backend.app.models import (
     User,
 )
 from backend.app.schemas.common import paginated
-from backend.app.services.ai_service import OpenAICompatibleTextClient
+from backend.app.services.ai_service import (
+    OpenAICompatibleImageClient,
+    OpenAICompatibleTextClient,
+    clean_title_text,
+    polish_image_urls,
+)
 
 router = APIRouter(prefix="/auto-tasks", tags=["auto-tasks"])
 
@@ -40,6 +45,8 @@ class AutoTaskCreateRequest(BaseModel):
     pc_account_id: int
     creator_account_id: int
     ai_instruction: str = Field(default="", max_length=2000)
+    image_polish_enabled: bool = False
+    image_polish_prompt: str = Field(default="", max_length=2000)
     schedule_type: str = Field(default="manual", pattern="^(manual|daily|weekly|interval)$")
     schedule_time: str = Field(default="09:00", max_length=5)
     schedule_days: str = Field(default="", max_length=64)
@@ -50,6 +57,8 @@ class AutoTaskUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     keywords: Optional[list[str]] = None
     ai_instruction: Optional[str] = Field(default=None, max_length=2000)
+    image_polish_enabled: Optional[bool] = None
+    image_polish_prompt: Optional[str] = Field(default=None, max_length=2000)
     status: Optional[str] = Field(default=None, pattern="^(active|paused|completed)$")
     schedule_type: Optional[str] = Field(default=None, pattern="^(manual|daily|weekly|interval)$")
     schedule_time: Optional[str] = Field(default=None, max_length=5)
@@ -66,6 +75,8 @@ def _serialize_auto_task(task: AutoTask) -> dict[str, Any]:
         "pc_account_id": task.pc_account_id,
         "creator_account_id": task.creator_account_id,
         "ai_instruction": task.ai_instruction,
+        "image_polish_enabled": bool(task.image_polish_enabled),
+        "image_polish_prompt": task.image_polish_prompt or "",
         "status": task.status,
         "schedule_type": task.schedule_type,
         "schedule_time": task.schedule_time,
@@ -172,6 +183,8 @@ def create_auto_task(
         pc_account_id=payload.pc_account_id,
         creator_account_id=payload.creator_account_id,
         ai_instruction=payload.ai_instruction,
+        image_polish_enabled=payload.image_polish_enabled,
+        image_polish_prompt=payload.image_polish_prompt,
         schedule_type=payload.schedule_type,
         schedule_time=payload.schedule_time,
         schedule_days=payload.schedule_days,
@@ -200,6 +213,10 @@ def update_auto_task(
         auto_task.keywords = payload.keywords
     if payload.ai_instruction is not None:
         auto_task.ai_instruction = payload.ai_instruction
+    if payload.image_polish_enabled is not None:
+        auto_task.image_polish_enabled = payload.image_polish_enabled
+    if payload.image_polish_prompt is not None:
+        auto_task.image_polish_prompt = payload.image_polish_prompt
     if payload.status is not None:
         auto_task.status = payload.status
 
@@ -371,7 +388,7 @@ def run_auto_task(
             user_prompt=f"为以下小红书笔记改写一个吸引人的标题（15字以内）：\n\n原标题：{draft.title}\n\n正文：{draft.body[:200]}",
             temperature=0.8,
         )
-        draft.title = rewritten_title.strip().strip('"').strip("'").strip("《》")
+        draft.title = clean_title_text(rewritten_title) or draft.title
     except Exception:
         pass  # title rewrite failure is not fatal
 
@@ -392,8 +409,32 @@ def run_auto_task(
     db.add(publish_job)
     db.flush()
 
-    # 6b. Copy image assets from source note
+    # 6b. Copy image assets from source note, optionally polishing them with the image model
     image_urls = best_note.get("image_urls", [])
+    if auto_task.image_polish_enabled and isinstance(image_urls, list) and image_urls:
+        image_model = db.scalars(
+            select(ModelConfig).where(
+                ModelConfig.user_id == current_user.id,
+                ModelConfig.model_type == "image",
+                ModelConfig.is_default.is_(True),
+            )
+        ).first()
+        if image_model is None:
+            tracking_task.payload = {**(tracking_task.payload or {}), "image_polish_error": "Default image model not configured"}
+        else:
+            image_api_key = decrypt_text(image_model.encrypted_api_key) if image_model.encrypted_api_key else ""
+            try:
+                image_urls, polished_count = polish_image_urls(
+                    image_client=OpenAICompatibleImageClient(),
+                    model_config=image_model,
+                    api_key=image_api_key,
+                    urls=[u for u in image_urls[:9] if isinstance(u, str)],
+                    prompt=auto_task.image_polish_prompt,
+                )
+                tracking_task.payload = {**(tracking_task.payload or {}), "images_polished": polished_count}
+            except Exception as exc:  # polish is best-effort, publishing continues with originals
+                tracking_task.payload = {**(tracking_task.payload or {}), "image_polish_error": str(exc)[:200]}
+        db.flush()
     if isinstance(image_urls, list):
         for url in image_urls[:9]:  # max 9 images
             if isinstance(url, str) and url:

@@ -1,11 +1,79 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Protocol
 
 import requests
 
 from backend.app.models import ModelConfig
+
+
+DEFAULT_IMAGE_POLISH_PROMPT = "在保持原图主体、构图和文字内容不变的前提下，提升画面清晰度、色彩和光影质感，使整体更符合小红书精致风格"
+
+_TITLE_MARKER_RE = re.compile(r"^\s*[#>\-*\s]*(?:\*\*)?标题(?:\*\*)?\s*[:：]\s*(.*)$")
+_BODY_MARKER_RE = re.compile(r"(?:^|\n)\s*[#>\-*\s]*(?:\*\*)?正文(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*\n?")
+
+_TITLE_WRAPPERS = "\"'“”‘’《》【】[]（）()*# "
+
+
+def _clean_extracted_title(title: str) -> str:
+    return title.strip().strip(_TITLE_WRAPPERS).strip()
+
+
+def extract_title_and_body(content: str) -> tuple[str, str]:
+    """Split AI output that may contain 标题：/正文： markers into (title, body).
+
+    Models often mirror the prompt format and answer with
+    "标题：xxx\n\n正文：\nyyy" even when asked not to. Returns ("", content)
+    unchanged when no markers are found. The 正文 marker is only honored when
+    everything before it looks like a title block, so a legitimate "正文："
+    deep inside the body is kept.
+    """
+    text = (content or "").strip()
+    if not text:
+        return "", text
+
+    body_match = _BODY_MARKER_RE.search(text)
+    if body_match:
+        head = text[: body_match.start()]
+        head_lines = [line for line in head.splitlines() if line.strip()]
+        title = ""
+        for line in head_lines:
+            title_match = _TITLE_MARKER_RE.match(line)
+            if title_match:
+                title = _clean_extracted_title(title_match.group(1))
+                break
+        head_is_title_block = bool(title) or (len(head_lines) <= 2 and len(head) <= 80)
+        if not title and head_lines and head_is_title_block:
+            title = _clean_extracted_title(head_lines[0])
+        body = text[body_match.end():].strip()
+        if body and head_is_title_block:
+            return title, body
+
+    lines = text.splitlines()
+    title_match = _TITLE_MARKER_RE.match(lines[0])
+    if title_match:
+        body = "\n".join(lines[1:]).strip()
+        if body:
+            return _clean_extracted_title(title_match.group(1)), body
+
+    return "", text
+
+
+def clean_title_text(text: str) -> str:
+    """Normalize a model-generated title: drop 标题： markers, quotes and brackets."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+    line = lines[0]
+    title_match = _TITLE_MARKER_RE.match(line)
+    if title_match:
+        candidate = _clean_extracted_title(title_match.group(1))
+        if not candidate and len(lines) > 1:
+            candidate = _clean_extracted_title(lines[1])
+        return candidate
+    return _clean_extracted_title(line)
 
 
 class TextAiClient(Protocol):
@@ -97,6 +165,44 @@ class ImageAiClient(Protocol):
         ...
 
 
+def polish_image_urls(
+    *,
+    image_client: ImageAiClient,
+    model_config: ModelConfig,
+    api_key: str,
+    urls: list[str],
+    prompt: str = "",
+) -> tuple[list[str], int]:
+    """Polish each image URL with the image model, keeping the original on failure.
+
+    Returns the URL list (same order/length) and how many were actually replaced.
+    """
+    effective_prompt = (prompt or "").strip() or DEFAULT_IMAGE_POLISH_PROMPT
+    polished: list[str] = []
+    replaced = 0
+    for url in urls:
+        if not url:
+            polished.append(url)
+            continue
+        try:
+            result = image_client.generate_image(
+                model_config=model_config,
+                api_key=api_key,
+                prompt=effective_prompt,
+                reference_images=[url],
+            )
+            new_url = result.get("url") or ""
+        except Exception:
+            new_url = ""
+        # b64_json payloads cannot be uploaded to XHS by URL, so treat them as a failure too
+        if new_url.startswith("http://") or new_url.startswith("https://"):
+            polished.append(new_url)
+            replaced += 1
+        else:
+            polished.append(url)
+    return polished, replaced
+
+
 def _candidate_response_encodings(response: requests.Response) -> list[str]:
     encodings: list[str] = []
     for encoding in ("utf-8-sig", "utf-8", response.apparent_encoding, response.encoding):
@@ -173,15 +279,21 @@ class OpenAICompatibleTextClient:
         body: str,
         instruction: str,
     ) -> str:
-        return self._complete(
+        content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书内容运营编辑，负责在保留事实的前提下改写成自然、可发布的种草笔记。",
+            system_prompt=(
+                "你是小红书内容运营编辑，负责在保留事实的前提下改写成自然、可发布的种草笔记。"
+                "只输出改写后的正文文本，不要输出标题，也不要输出「标题：」「正文：」等任何标记或额外说明。"
+            ),
             user_prompt=(
                 f"改写要求：{instruction or '提升表达、增强小红书语感'}\n\n"
-                f"标题：{title}\n\n正文：\n{body}"
+                f"参考标题：{title}\n\n原正文：\n{body}"
             ),
         )
+        # Defensive: some models still mirror the 标题：/正文： layout
+        _, rewritten_body = extract_title_and_body(content)
+        return rewritten_body or content
 
     def generate_note(
         self,
@@ -201,15 +313,8 @@ class OpenAICompatibleTextClient:
                 f"选题：{topic}\n参考材料：{reference or '无'}\n要求：{instruction or '自然、有信息密度'}"
             ),
         )
-        title = topic
-        body = content
-        for line in content.splitlines():
-            if line.startswith("标题："):
-                title = line.replace("标题：", "", 1).strip() or title
-                break
-        if "正文：" in content:
-            body = content.split("正文：", 1)[1].strip()
-        return {"title": title, "body": body}
+        extracted_title, body = extract_title_and_body(content)
+        return {"title": extracted_title or topic, "body": body}
 
     def generate_titles(
         self,
@@ -223,10 +328,15 @@ class OpenAICompatibleTextClient:
         content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书标题优化专家。",
+            system_prompt="你是小红书标题优化专家。只输出标题本身，每行一个，不要编号或「标题：」等前缀。",
             user_prompt=f"请给出 {count} 个小红书标题，每行一个。\n原标题：{title}\n正文：{body}",
         )
-        return [line.strip(" -0123456789.、") for line in content.splitlines() if line.strip()][:count]
+        items = []
+        for line in content.splitlines():
+            cleaned = clean_title_text(line.strip(" -0123456789.、"))
+            if cleaned:
+                items.append(cleaned)
+        return items[:count]
 
     def generate_tags(
         self,
@@ -254,12 +364,14 @@ class OpenAICompatibleTextClient:
         text: str,
         instruction: str,
     ) -> str:
-        return self._complete(
+        content = self._complete(
             model_config=model_config,
             api_key=api_key,
-            system_prompt="你是小红书正文润色编辑。",
+            system_prompt="你是小红书正文润色编辑。只输出润色后的文本，不要输出「标题：」「正文：」等任何标记或额外说明。",
             user_prompt=f"润色要求：{instruction or '更自然、清晰、有种草感'}\n\n原文：\n{text}",
         )
+        _, polished = extract_title_and_body(content)
+        return polished or content
 
 
 class OpenAICompatibleImageClient:

@@ -422,6 +422,19 @@ def _get_text_model_for_user(db: Session, user_id: int):
     return config, decrypt_text(config.encrypted_api_key)
 
 
+def _get_image_model_for_user(db: Session, user_id: int):
+    config = db.scalars(
+        select(ModelConfig).where(
+            ModelConfig.user_id == user_id,
+            ModelConfig.model_type == "image",
+            ModelConfig.is_default.is_(True),
+        )
+    ).first()
+    if not config or not config.encrypted_api_key:
+        return None, ""
+    return config, decrypt_text(config.encrypted_api_key)
+
+
 def _scheduler_cookies_to_string(value: str) -> str:
     stripped = value.strip()
     if not stripped:
@@ -534,6 +547,25 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
     creator_adapter = AutoCreatorAdapter(creator_cookies)
 
     image_urls = (best.get("image_urls") or [])[:9]
+
+    # Optional AI polish of images before upload (best-effort, falls back to originals)
+    if task.image_polish_enabled and image_urls:
+        try:
+            from backend.app.services.ai_service import OpenAICompatibleImageClient, polish_image_urls
+
+            image_model, image_api_key = _get_image_model_for_user(db, task.user_id)
+            if image_model:
+                image_urls, polished_count = polish_image_urls(
+                    image_client=OpenAICompatibleImageClient(),
+                    model_config=image_model,
+                    api_key=image_api_key,
+                    urls=[u for u in image_urls if isinstance(u, str)],
+                    prompt=task.image_polish_prompt,
+                )
+                logger.info(f"Auto task {task.id} polished {polished_count}/{len(image_urls)} images")
+        except Exception as exc:
+            logger.warning(f"Auto task {task.id} image polish failed: {exc}")
+
     file_infos = []
     for url in image_urls:
         if not url:

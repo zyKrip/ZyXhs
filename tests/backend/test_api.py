@@ -505,6 +505,70 @@ class FakePhoneLoginAdapter:
         }
 
 
+def test_pc_qrcode_adapter_maps_raw_status_codes(monkeypatch):
+    from backend.app.adapters.xhs.pc_login_adapter import XhsPcLoginAdapter
+
+    def fake_check_qrcode_status_detail(self, qr_id, code, cookies):
+        return {
+            "success": False,
+            "message": "localized text can change",
+            "cookies": cookies,
+            "raw_status": fake_check_qrcode_status_detail.raw_status,
+        }
+
+    monkeypatch.setattr(
+        "apis.xhs_pc_login_apis.XHSLoginApi.check_qrcode_status_detail",
+        fake_check_qrcode_status_detail,
+    )
+
+    adapter = XhsPcLoginAdapter()
+    expected = {
+        0: "pending",
+        "0": "pending",
+        1: "scanned",
+        "1": "scanned",
+        2: "confirmed",
+        "2": "confirmed",
+        3: "expired",
+        "3": "expired",
+    }
+    for raw_status, status in expected.items():
+        fake_check_qrcode_status_detail.raw_status = raw_status
+        assert adapter.check_qrcode_status("qr", "code", {"a1": "a1"})["status"] == status
+
+
+def test_creator_qrcode_adapter_maps_raw_status_codes(monkeypatch):
+    from backend.app.adapters.xhs.creator_login_adapter import XhsCreatorLoginAdapter
+
+    def fake_check_qrcode_status_detail(self, qr_id, cookies):
+        return {
+            "success": False,
+            "message": "localized text can change",
+            "cookies": cookies,
+            "raw_status": fake_check_qrcode_status_detail.raw_status,
+        }
+
+    monkeypatch.setattr(
+        "apis.xhs_creator_login_apis.XHSCreatorLoginApi.check_qrcode_status_detail",
+        fake_check_qrcode_status_detail,
+    )
+
+    adapter = XhsCreatorLoginAdapter()
+    expected = {
+        1: "confirmed",
+        "1": "confirmed",
+        2: "pending",
+        "2": "pending",
+        3: "scanned",
+        "3": "scanned",
+        -1: "expired",
+        "-1": "expired",
+    }
+    for raw_status, status in expected.items():
+        fake_check_qrcode_status_detail.raw_status = raw_status
+        assert adapter.check_qrcode_status("qr", {"a1": "a1"})["status"] == status
+
+
 def _register_and_get_access_token(username: str = "operator") -> str:
     response = client.post(
         "/api/auth/register",
@@ -6461,3 +6525,83 @@ def test_run_monitoring_refresh_for_all_users_refreshes_active_targets(tmp_path)
             db.close()
     finally:
         app.dependency_overrides.pop(db_dependency, None)
+
+
+def test_extract_title_and_body_splits_marker_layout():
+    from backend.app.services.ai_service import extract_title_and_body
+
+    content = "标题：女性真正的魅力，是有思想也有灵魂\n\n正文：\n\n越长大越发现，女性的美从来不止一种。"
+    title, body = extract_title_and_body(content)
+
+    assert title == "女性真正的魅力，是有思想也有灵魂"
+    assert body == "越长大越发现，女性的美从来不止一种。"
+    assert "标题：" not in body
+    assert "正文：" not in body
+
+
+def test_extract_title_and_body_handles_markdown_markers_and_title_only():
+    from backend.app.services.ai_service import extract_title_and_body
+
+    title, body = extract_title_and_body("**标题**：好物分享\n**正文**：\n这是一段正文。")
+    assert title == "好物分享"
+    assert body == "这是一段正文。"
+
+    title, body = extract_title_and_body("标题：《只有标题行》\n后面全是正文内容。")
+    assert title == "只有标题行"
+    assert body == "后面全是正文内容。"
+
+
+def test_extract_title_and_body_keeps_plain_text_untouched():
+    from backend.app.services.ai_service import extract_title_and_body
+
+    plain = "这是一段没有任何标记的正文。\n第二行内容。"
+    title, body = extract_title_and_body(plain)
+    assert title == ""
+    assert body == plain
+
+    late_marker = "开头正常。\n" + "内容行。\n" * 40 + "正文：这里出现在很靠后的位置，应当保留。"
+    title, body = extract_title_and_body(late_marker)
+    assert title == ""
+    assert body == late_marker
+
+
+def test_clean_title_text_strips_markers_and_wrappers():
+    from backend.app.services.ai_service import clean_title_text
+
+    assert clean_title_text("标题：低卡早餐这样吃") == "低卡早餐这样吃"
+    assert clean_title_text("《低卡早餐这样吃》") == "低卡早餐这样吃"
+    assert clean_title_text("标题：\n低卡早餐这样吃") == "低卡早餐这样吃"
+    assert clean_title_text("  \"低卡早餐这样吃\"  ") == "低卡早餐这样吃"
+    assert clean_title_text("") == ""
+
+
+def test_rewrite_note_strips_title_body_markers(monkeypatch):
+    from backend.app.services.ai_service import OpenAICompatibleTextClient
+
+    client = OpenAICompatibleTextClient()
+    monkeypatch.setattr(
+        OpenAICompatibleTextClient,
+        "_complete",
+        lambda self, **kwargs: "标题：新标题\n\n正文：\n改写后的正文内容。",
+    )
+
+    result = client.rewrite_note(
+        model_config=None, api_key="key", title="旧标题", body="旧正文", instruction=""
+    )
+    assert result == "改写后的正文内容。"
+
+
+def test_generate_note_parses_decorated_markers(monkeypatch):
+    from backend.app.services.ai_service import OpenAICompatibleTextClient
+
+    client = OpenAICompatibleTextClient()
+    monkeypatch.setattr(
+        OpenAICompatibleTextClient,
+        "_complete",
+        lambda self, **kwargs: "**标题：** 早餐灵感\n**正文：**\n第一段。\n第二段。",
+    )
+
+    result = client.generate_note(
+        model_config=None, api_key="key", topic="早餐", reference="", instruction=""
+    )
+    assert result == {"title": "早餐灵感", "body": "第一段。\n第二段。"}

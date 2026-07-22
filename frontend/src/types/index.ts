@@ -65,6 +65,8 @@ export type XhsQrLoginSession = {
   status: "pending" | "scanned" | "confirmed" | "expired" | string;
   qr_url: string;
   qr_image_data_url?: string;
+  message?: string;
+  raw_status?: number | string | null;
   account?: PlatformAccount | null;
   creator_account?: PlatformAccount | null;
 };
@@ -647,6 +649,8 @@ export type AutoTask = {
   pc_account_id: number;
   creator_account_id: number;
   ai_instruction: string;
+  image_polish_enabled: boolean;
+  image_polish_prompt: string;
   status: "active" | "paused" | "completed" | string;
   last_run_at?: string | null;
   next_run_at?: string | null;
@@ -664,6 +668,8 @@ export type AutoTaskCreatePayload = {
   pc_account_id: number;
   creator_account_id: number;
   ai_instruction?: string;
+  image_polish_enabled?: boolean;
+  image_polish_prompt?: string;
   schedule_type?: "manual" | "daily" | "weekly" | "interval";
   schedule_time?: string;
   schedule_days?: string;
@@ -674,6 +680,8 @@ export type AutoTaskUpdatePayload = {
   name?: string;
   keywords?: string[];
   ai_instruction?: string;
+  image_polish_enabled?: boolean;
+  image_polish_prompt?: string;
   status?: "active" | "paused" | "completed";
   schedule_type?: "manual" | "daily" | "weekly" | "interval";
   schedule_time?: string;

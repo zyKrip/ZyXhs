@@ -220,21 +220,34 @@ def login_session(
     if session is None or session.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Login session not found")
     if session.status in {"confirmed", "expired"}:
-        return {"session_id": session.id, "status": session.status, "qr_url": session.qr_url}
+        return {
+            "session_id": session.id,
+            "status": session.status,
+            "qr_url": session.qr_url,
+            "message": session.status,
+        }
     if session.sub_type not in {"pc", "creator"} or not session.qr_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported login session")
 
     cookies, sync_creator = _load_temp_state(decrypt_text(session.encrypted_temp_cookies))
-    if session.sub_type == "pc":
-        if not session.code:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported login session")
-        result = pc_adapter.check_qrcode_status(session.qr_id, session.code, cookies)
-        account_sub_type = "pc"
-        user_info = pc_adapter.get_user_info(result["cookies"]) if result["status"] == "confirmed" else None
-    else:
-        result = creator_adapter.check_qrcode_status(session.qr_id, cookies)
-        account_sub_type = "creator"
-        user_info = creator_adapter.get_user_info(result["cookies"]) if result["status"] == "confirmed" else None
+    try:
+        if session.sub_type == "pc":
+            if not session.code:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported login session")
+            result = pc_adapter.check_qrcode_status(session.qr_id, session.code, cookies)
+            account_sub_type = "pc"
+            user_info = pc_adapter.get_user_info(result["cookies"]) if result["status"] == "confirmed" else None
+        else:
+            result = creator_adapter.check_qrcode_status(session.qr_id, cookies)
+            account_sub_type = "creator"
+            user_info = creator_adapter.get_user_info(result["cookies"]) if result["status"] == "confirmed" else None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"XHS login status check failed: {exc}",
+        ) from exc
     session.status = result["status"]
     session.encrypted_temp_cookies = encrypt_text(
         _dump_temp_state(result["cookies"], sync_creator=sync_creator)
@@ -264,6 +277,8 @@ def login_session(
         "session_id": session.id,
         "status": session.status,
         "qr_url": session.qr_url,
+        "message": result.get("message", ""),
+        "raw_status": result.get("raw_status"),
         "account": account_payload,
         "creator_account": creator_account_payload,
     }
@@ -279,7 +294,7 @@ def pc_phone_send_code(
     try:
         result = adapter.create_phone_session(payload.phone)
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to send phone code") from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to send phone code: {exc}") from exc
     session = LoginSession(
         user_id=current_user.id,
         platform="xhs",
@@ -318,7 +333,7 @@ def creator_phone_send_code(
     try:
         result = adapter.create_phone_session(payload.phone)
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to send phone code") from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to send phone code: {exc}") from exc
     session = LoginSession(
         user_id=current_user.id,
         platform="xhs",
@@ -365,7 +380,7 @@ def _confirm_phone_login(
         result = adapter.confirm_phone_login(payload.phone, payload.code, cookies)
         user_info = adapter.get_user_info(result["cookies"])
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Phone login failed") from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Phone login failed: {exc}") from exc
 
     sync_creator = payload.sync_creator if payload.sync_creator is not None else stored_sync_creator
     session.status = "confirmed"

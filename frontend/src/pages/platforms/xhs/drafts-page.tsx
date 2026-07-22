@@ -35,6 +35,7 @@ import {
   message as antMessage,
   Modal,
   Popconfirm,
+  Progress,
   Row,
   Space,
   Spin,
@@ -60,6 +61,7 @@ import {
   reorderDraftAssets,
   sendDraftToPublish,
   updateDraft,
+  updateDraftAsset,
   uploadAssetFile,
 } from "../../../lib/api";
 import type { DraftAsset } from "../../../lib/api";
@@ -70,6 +72,9 @@ const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
 
 /* ── helpers ───────────────────────────────────────────────────────── */
+
+const DEFAULT_BATCH_POLISH_PROMPT =
+  "在保持原图主体、构图和文字内容不变的前提下，提升画面清晰度、色彩和光影质感，使整体更符合小红书精致风格";
 
 function isValidUrl(s: string): boolean {
   return s.startsWith("http://") || s.startsWith("https://");
@@ -178,6 +183,10 @@ export function XhsDraftsPage() {
   const [optimizeRefImages, setOptimizeRefImages] = useState<string[]>([]);
   const [optimizeResult, setOptimizeResult] = useState<string | null>(null);
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [batchPolishOpen, setBatchPolishOpen] = useState(false);
+  const [batchPolishPrompt, setBatchPolishPrompt] = useState("");
+  const [isBatchPolishing, setIsBatchPolishing] = useState(false);
+  const [batchPolishProgress, setBatchPolishProgress] = useState<{ done: number; failed: number; total: number } | null>(null);
   const [draftTags, setDraftTags] = useState<{id: string; name: string}[]>([]);
   const [newTagInput, setNewTagInput] = useState("");
   const [isAddingTag, setIsAddingTag] = useState(false);
@@ -543,6 +552,45 @@ export function XhsDraftsPage() {
     });
   }
 
+  async function handleBatchPolish() {
+    const draftId = selectedDraft?.id;
+    const targets = imageAssets.slice();
+    if (targets.length === 0) return;
+    const prompt = batchPolishPrompt.trim() || DEFAULT_BATCH_POLISH_PROMPT;
+    setIsBatchPolishing(true);
+    setBatchPolishProgress({ done: 0, failed: 0, total: targets.length });
+    let failed = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const asset = targets[i];
+      try {
+        const result = await generateImageWithAi({
+          prompt,
+          reference_images: [asset.url || asset.local_path],
+          save_to_assets: false,
+        });
+        if (draftId && asset.id > 0) {
+          const saved = await updateDraftAsset(draftId, asset.id, { url: result.url, local_path: "" });
+          setSourceAssets((prev) => prev.map((a) => (a.id === asset.id ? saved : a)));
+        } else {
+          setSourceAssets((prev) => prev.map((a) => (a.id === asset.id ? { ...a, url: result.url, local_path: "" } : a)));
+        }
+      } catch {
+        failed += 1;
+      }
+      setBatchPolishProgress({ done: i + 1, failed, total: targets.length });
+    }
+    setIsBatchPolishing(false);
+    if (failed === 0) {
+      antMessage.success(`已润色并替换 ${targets.length} 张图片`);
+      setBatchPolishOpen(false);
+      setBatchPolishProgress(null);
+    } else if (failed < targets.length) {
+      antMessage.warning(`润色完成：成功 ${targets.length - failed} 张，失败 ${failed} 张（失败图片保留原图）`);
+    } else {
+      antMessage.error("图片润色失败，请确认已配置默认图片生成模型");
+    }
+  }
+
   function renderImageAssets() {
     if (imageAssets.length === 0) return null;
     return (
@@ -551,6 +599,15 @@ export function XhsDraftsPage() {
           <Text type="secondary" style={{ fontSize: 12 }}>
             <FileImageOutlined /> 图片素材 ({imageAssets.length}) — 拖拽调整顺序
           </Text>
+          <Button
+            size="small"
+            type="link"
+            icon={<HighlightOutlined />}
+            onClick={() => setBatchPolishOpen(true)}
+            style={{ fontSize: 12, padding: 0, height: "auto" }}
+          >
+            AI 一键润色全部
+          </Button>
         </div>
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={imageAssets.map((a) => a.id)} strategy={horizontalListSortingStrategy}>
@@ -992,6 +1049,56 @@ export function XhsDraftsPage() {
                     </div>
                   );
                 })()}
+              </Modal>
+
+              {/* Batch polish modal */}
+              <Modal
+                title={<Space><HighlightOutlined /><span>AI 一键润色全部图片</span></Space>}
+                open={batchPolishOpen}
+                maskClosable={false}
+                closable={!isBatchPolishing}
+                onCancel={() => {
+                  if (isBatchPolishing) return;
+                  setBatchPolishOpen(false);
+                  setBatchPolishProgress(null);
+                }}
+                footer={null}
+                width={480}
+              >
+                <Space direction="vertical" style={{ width: "100%" }} size={12}>
+                  <Text type="secondary" style={{ fontSize: 13 }}>
+                    将对当前草稿的 {imageAssets.length} 张图片依次进行 AI 润色并原位替换，顺序保持不变，失败的图片保留原图。
+                  </Text>
+                  <Input.TextArea
+                    value={batchPolishPrompt}
+                    onChange={(e) => setBatchPolishPrompt(e.target.value)}
+                    placeholder={`润色指令（可选），默认：${DEFAULT_BATCH_POLISH_PROMPT}`}
+                    rows={3}
+                    disabled={isBatchPolishing}
+                  />
+                  {batchPolishProgress && (
+                    <div>
+                      <Progress
+                        percent={Math.round((batchPolishProgress.done / batchPolishProgress.total) * 100)}
+                        status={isBatchPolishing ? "active" : batchPolishProgress.failed > 0 ? "exception" : "success"}
+                      />
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        已处理 {batchPolishProgress.done}/{batchPolishProgress.total}
+                        {batchPolishProgress.failed > 0 ? `，失败 ${batchPolishProgress.failed}` : ""}
+                      </Text>
+                    </div>
+                  )}
+                  <Button
+                    block
+                    type="primary"
+                    icon={<HighlightOutlined />}
+                    loading={isBatchPolishing}
+                    disabled={imageAssets.length === 0}
+                    onClick={() => void handleBatchPolish()}
+                  >
+                    {isBatchPolishing ? "润色中，请勿关闭页面..." : `开始润色（${imageAssets.length} 张）`}
+                  </Button>
+                </Space>
               </Modal>
 
               {/* Reference image picker modal */}

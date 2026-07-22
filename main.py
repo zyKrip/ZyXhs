@@ -21,7 +21,39 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def resolve_node_executable() -> str:
+    node = shutil.which("node") or shutil.which("node.exe")
+    if not node:
+        raise FileNotFoundError("node was not found on PATH; install Node.js or start the frontend manually.")
+    return node
+
+
 def resolve_npm_executable() -> str:
+    candidates = [
+        shutil.which("npm.cmd"),
+        shutil.which("npm"),
+        r"C:\Program Files\nodejs\npm.cmd",
+    ]
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate:
+            continue
+        normalized = str(Path(candidate)).lower()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        try:
+            subprocess.run(
+                [candidate, "--version"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=5,
+            )
+        except Exception:
+            continue
+        return candidate
+
     npm = shutil.which("npm") or shutil.which("npm.cmd")
     if not npm:
         raise FileNotFoundError("npm was not found on PATH; install Node.js or start the frontend manually.")
@@ -29,6 +61,17 @@ def resolve_npm_executable() -> str:
 
 
 def build_frontend_command(port: int, npm_executable: Optional[str] = None) -> list[str]:
+    vite_entry = ROOT / "frontend" / "node_modules" / "vite" / "bin" / "vite.js"
+    if vite_entry.exists():
+        return [
+            resolve_node_executable(),
+            str(vite_entry),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ]
+
     npm = npm_executable or resolve_npm_executable()
     return [npm, "run", "dev", "--", "--host", "127.0.0.1", "--port", str(port)]
 

@@ -172,6 +172,10 @@ class XHSCreatorLoginApi:
         }
 
     def check_qrcode_status(self, qr_id, cookies):
+        result = self.check_qrcode_status_detail(qr_id, cookies)
+        return result['success'], result['message'], result['cookies']
+
+    def check_qrcode_status_detail(self, qr_id, cookies):
         api = '/api/cas/customer/web/qr-code'
         params = {
             'service': 'https://creator.xiaohongshu.com',
@@ -195,8 +199,19 @@ class XHSCreatorLoginApi:
 
         res = resp.json()
         status = (res.get('data') or {}).get('status')
+        if isinstance(status, str):
+            try:
+                status = int(status.strip())
+            except ValueError:
+                pass
         if status is None:
-            return False, res.get('msg', '二维码状态响应缺少 status'), cookies
+            return {
+                'success': False,
+                'message': res.get('msg', '二维码状态响应缺少 status'),
+                'cookies': cookies,
+                'raw_status': None,
+                'raw_response': res,
+            }
 
         status_map = {
             1: (True, '验证成功'),
@@ -205,7 +220,13 @@ class XHSCreatorLoginApi:
             -1: (False, '二维码已过期'),
         }
         success, msg = status_map.get(status, (False, f'未知状态: {status}'))
-        return success, msg, cookies
+        return {
+            'success': success,
+            'message': msg,
+            'cookies': cookies,
+            'raw_status': status,
+            'raw_response': res,
+        }
 
     def get_user_info(self, cookies):
         api = '/api/galaxy/user/info'

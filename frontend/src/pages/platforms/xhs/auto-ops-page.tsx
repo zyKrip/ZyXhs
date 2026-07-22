@@ -27,6 +27,7 @@ import {
   Space,
   Spin,
   Statistic,
+  Switch,
   Tag,
   Typography,
 } from "antd";
@@ -83,6 +84,8 @@ export function AutoOpsPage() {
   const [createPcAccountId, setCreatePcAccountId] = useState<number | null>(null);
   const [createCreatorAccountId, setCreateCreatorAccountId] = useState<number | null>(null);
   const [createInstruction, setCreateInstruction] = useState("");
+  const [createImagePolish, setCreateImagePolish] = useState(false);
+  const [createImagePolishPrompt, setCreateImagePolishPrompt] = useState("");
   const [createScheduleType, setCreateScheduleType] = useState<string>("manual");
   const [createScheduleTime, setCreateScheduleTime] = useState<string>("09:00");
   const [createScheduleDays, setCreateScheduleDays] = useState<string>("");
@@ -94,6 +97,8 @@ export function AutoOpsPage() {
   const [editName, setEditName] = useState("");
   const [editKeywords, setEditKeywords] = useState("");
   const [editInstruction, setEditInstruction] = useState("");
+  const [editImagePolish, setEditImagePolish] = useState(false);
+  const [editImagePolishPrompt, setEditImagePolishPrompt] = useState("");
   const [editScheduleType, setEditScheduleType] = useState("manual");
   const [editScheduleTime, setEditScheduleTime] = useState("09:00");
   const [editScheduleDays, setEditScheduleDays] = useState("");
@@ -149,6 +154,8 @@ export function AutoOpsPage() {
         pc_account_id: createPcAccountId,
         creator_account_id: createCreatorAccountId,
         ai_instruction: createInstruction,
+        image_polish_enabled: createImagePolish,
+        image_polish_prompt: createImagePolishPrompt,
         schedule_type: createScheduleType as "manual" | "daily" | "weekly" | "interval",
         schedule_time: createScheduleTime,
         schedule_days: createScheduleDays,
@@ -161,6 +168,8 @@ export function AutoOpsPage() {
       setCreatePcAccountId(null);
       setCreateCreatorAccountId(null);
       setCreateInstruction("");
+      setCreateImagePolish(false);
+      setCreateImagePolishPrompt("");
       setCreateScheduleType("manual");
       setCreateScheduleTime("09:00");
       setCreateScheduleDays("");
@@ -223,6 +232,8 @@ export function AutoOpsPage() {
     setEditName(task.name);
     setEditKeywords((task.keywords || []).join("\n"));
     setEditInstruction(task.ai_instruction);
+    setEditImagePolish(task.image_polish_enabled ?? false);
+    setEditImagePolishPrompt(task.image_polish_prompt || "");
     setEditScheduleType(task.schedule_type || "manual");
     setEditScheduleTime(task.schedule_time || "09:00");
     setEditScheduleDays(task.schedule_days || "");
@@ -240,6 +251,8 @@ export function AutoOpsPage() {
         name: editName.trim() || undefined,
         keywords: keywords.length > 0 ? keywords : undefined,
         ai_instruction: editInstruction,
+        image_polish_enabled: editImagePolish,
+        image_polish_prompt: editImagePolishPrompt,
         schedule_type: editScheduleType as "manual" | "daily" | "weekly" | "interval",
         schedule_time: editScheduleTime,
         schedule_days: editScheduleDays,
@@ -380,6 +393,13 @@ export function AutoOpsPage() {
                     >
                       {task.ai_instruction}
                     </Paragraph>
+                  </div>
+                )}
+
+                {/* Image polish badge */}
+                {task.image_polish_enabled && (
+                  <div style={{ marginBottom: 8 }}>
+                    <Tag color="purple">图片 AI 润色</Tag>
                   </div>
                 )}
 
@@ -551,6 +571,26 @@ export function AutoOpsPage() {
               />
             </Form.Item>
 
+            <Form.Item label="图片 AI 润色">
+              <Space direction="vertical" style={{ width: "100%" }} size={8}>
+                <Space>
+                  <Switch checked={createImagePolish} onChange={setCreateImagePolish} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    发布前用图片模型自动润色全部图片（需已配置默认图片模型，失败时使用原图）
+                  </Text>
+                </Space>
+                {createImagePolish && (
+                  <TextArea
+                    placeholder="润色指令（可选），默认：提升清晰度、色彩和光影质感，更符合小红书精致风格"
+                    value={createImagePolishPrompt}
+                    onChange={(e) => setCreateImagePolishPrompt(e.target.value)}
+                    rows={2}
+                    maxLength={2000}
+                  />
+                )}
+              </Space>
+            </Form.Item>
+
             <Form.Item label="调度方式">
               <Select value={createScheduleType} onChange={setCreateScheduleType} options={[
                 { value: "manual", label: "手动触发" },
@@ -643,6 +683,26 @@ export function AutoOpsPage() {
               rows={3}
               maxLength={2000}
             />
+          </Form.Item>
+
+          <Form.Item label="图片 AI 润色">
+            <Space direction="vertical" style={{ width: "100%" }} size={8}>
+              <Space>
+                <Switch checked={editImagePolish} onChange={setEditImagePolish} />
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  发布前用图片模型自动润色全部图片
+                </Text>
+              </Space>
+              {editImagePolish && (
+                <TextArea
+                  placeholder="润色指令（可选），默认：提升清晰度、色彩和光影质感，更符合小红书精致风格"
+                  value={editImagePolishPrompt}
+                  onChange={(e) => setEditImagePolishPrompt(e.target.value)}
+                  rows={2}
+                  maxLength={2000}
+                />
+              )}
+            </Space>
           </Form.Item>
 
           <Form.Item label="调度方式">

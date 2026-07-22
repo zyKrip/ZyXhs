@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { createXhsCreatorQrLoginSession, createXhsPcQrLoginSession, pollXhsLoginSession } from "../../lib/api";
 import type { PlatformAccount, XhsQrLoginSession } from "../../types";
 
-const { Text, Link: AntLink } = Typography;
+const { Text } = Typography;
 
 type QrLoginPanelProps = {
   accountType: "pc" | "creator";
@@ -66,16 +66,22 @@ export function QrLoginPanel({ accountType, onConfirmed }: QrLoginPanelProps) {
           qr_image_data_url: polled.qr_image_data_url ?? current?.qr_image_data_url
         }));
         if (polled.status === "scanned") {
-          setStatusText("已扫码，请在手机端确认登录");
+          setStatusText(polled.message ? `已扫码：${polled.message}` : "已扫码，请在手机端确认登录");
         } else if (polled.status === "expired") {
-          setStatusText("二维码已过期，请刷新");
+          setStatusText(polled.message ? `二维码已过期：${polled.message}` : "二维码已过期，请刷新");
         } else if (polled.status === "confirmed" && polled.account && !confirmedRef.current) {
           confirmedRef.current = true;
           setStatusText("账号绑定成功");
           onConfirmed(polled.account);
+        } else if (polled.status === "pending" && polled.message) {
+          setStatusText(
+            polled.raw_status === undefined || polled.raw_status === null
+              ? polled.message
+              : `${polled.message}（状态 ${polled.raw_status}）`
+          );
         }
-      } catch {
-        setError("轮询登录状态失败，正在等待下一次尝试。");
+      } catch (caught) {
+        setError(errorMessage(caught));
       }
     }, 2000);
 
@@ -127,11 +133,6 @@ export function QrLoginPanel({ accountType, onConfirmed }: QrLoginPanelProps) {
         <Text strong style={{ display: "block", marginBottom: 4, color: "rgba(255,255,255,0.88)" }}>
           {statusText}
         </Text>
-        {session?.qr_url ? (
-          <AntLink href={session.qr_url} target="_blank" rel="noreferrer">
-            打开二维码链接
-          </AntLink>
-        ) : null}
       </div>
 
       {accountType === "pc" ? (

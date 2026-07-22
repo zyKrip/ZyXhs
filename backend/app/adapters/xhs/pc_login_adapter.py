@@ -5,6 +5,19 @@ from typing import Any
 from backend.app.adapters.xhs.request_env import direct_xhs_request_env
 
 
+def _coerce_status_code(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
 class XhsPcLoginAdapter:
     def create_qrcode(self) -> dict[str, Any]:
         with direct_xhs_request_env():
@@ -27,13 +40,29 @@ class XhsPcLoginAdapter:
             from apis.xhs_pc_login_apis import XHSLoginApi
 
             api = XHSLoginApi()
-            success, message, updated_cookies = api.check_qrcode_status(qr_id, code, cookies)
-        status = "confirmed" if success else "pending"
-        if "过期" in message or "expired" in message.lower():
-            status = "expired"
-        if "确认" in message or "confirm" in message.lower():
-            status = "scanned"
-        return {"status": status, "cookies": updated_cookies}
+            result = api.check_qrcode_status_detail(qr_id, code, cookies)
+
+        raw_status = _coerce_status_code(result.get("raw_status"))
+        status_map = {
+            0: "pending",
+            1: "scanned",
+            2: "confirmed",
+            3: "expired",
+        }
+        status = status_map.get(raw_status)
+        if status is None:
+            message = str(result.get("message") or "")
+            status = "confirmed" if result.get("success") else "pending"
+            if "过期" in message or "expired" in message.lower():
+                status = "expired"
+            if "确认" in message or "confirm" in message.lower():
+                status = "scanned"
+        return {
+            "status": status,
+            "cookies": result["cookies"],
+            "message": result.get("message", ""),
+            "raw_status": raw_status,
+        }
 
     def get_user_info(self, cookies: dict[str, Any]) -> dict[str, Any]:
         with direct_xhs_request_env():
