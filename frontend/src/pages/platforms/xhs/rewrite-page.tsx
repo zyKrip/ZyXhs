@@ -603,7 +603,7 @@ export function XhsDraftsPage() {
     setIsSendingPublish(true);
     clearStatus();
     try {
-      const saved = await updateDraft(selectedDraft.id, { title, body });
+      const saved = await updateDraft(selectedDraft.id, { title, body, tags: draftTags });
       const job = await sendDraftToPublish(saved.id, {
         publish_mode: "immediate",
       });

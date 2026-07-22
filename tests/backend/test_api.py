@@ -6661,3 +6661,70 @@ def test_enrich_note_with_detail_falls_back_on_failure():
     assert _enrich_note_with_detail(FailingAdapter(), note) == note
     assert _enrich_note_with_detail(UnsuccessfulAdapter(), note) == note
     assert _enrich_note_with_detail(FailingAdapter(), {"note_url": "", "content": ""}) == {"note_url": "", "content": ""}
+
+
+def test_scheduler_apply_publish_options_falls_back_to_draft_tags():
+    from backend.app.services.scheduler_service import _apply_publish_options
+
+    note_info = {}
+    _apply_publish_options(note_info, {"draft_tags": [{"id": "", "name": "低卡早餐"}, {"id": "1", "name": "减脂"}, {"bad": True}]})
+    assert note_info["topics"] == ["低卡早餐", "减脂"]
+
+    # explicit topics win over draft_tags
+    note_info = {}
+    _apply_publish_options(note_info, {"topics": ["显式话题"], "draft_tags": [{"id": "", "name": "低卡早餐"}]})
+    assert note_info["topics"] == ["显式话题"]
+
+    # no tags at all -> no topics key
+    note_info = {}
+    _apply_publish_options(note_info, {})
+    assert "topics" not in note_info
+
+
+def test_creator_adapter_post_note_skips_unresolved_topics(monkeypatch):
+    import apis.xhs_creator_apis as creator_apis_module
+    import xhs_utils.xhs_creator_util as creator_util
+    from backend.app.adapters.xhs.creator_api_adapter import XhsCreatorApiAdapter
+
+    def fake_get_topic(self, keyword, cookies):
+        if keyword == "存在的话题":
+            return True, "ok", {"data": {"topic_info_dtos": [{"id": "t1", "link": "l", "name": "存在的话题"}]}}
+        return True, "ok", {"data": {"topic_info_dtos": []}}
+
+    captured = {}
+
+    def fake_post(url, headers=None, data=None, cookies=None, timeout=None):
+        captured["data"] = data
+
+        class R:
+            def json(self):
+                return {"success": True, "data": {"id": "note1"}}
+
+        return R()
+
+    import json as json_module
+
+    monkeypatch.setattr(creator_apis_module.XHS_Creator_Apis, "get_topic", fake_get_topic)
+    monkeypatch.setattr(creator_util, "generate_xs_xs_common", lambda a1, api, data: ("xs", 1, "xsc"))
+    monkeypatch.setattr(creator_util, "get_post_note_headers", lambda: {"content-type": "application/json"})
+    monkeypatch.setattr("xhs_utils.xhs_util.generate_x_rap_param", lambda api, data: "rap")
+    monkeypatch.setattr("requests.post", fake_post)
+
+    adapter = XhsCreatorApiAdapter("a1=test; web_session=x")
+
+    result = adapter.post_note({
+        "media_type": "image",
+        "image_file_infos": [{"fileIds": "f1", "width": 1080, "height": 1440}],
+        "title": "标题",
+        "desc": "正文",
+        "type": 1,
+        "postTime": None,
+        "topics": ["存在的话题", "不存在的话题"],
+    })
+
+    assert result["success"] is True
+    sent = json_module.loads(captured["data"].decode("utf-8"))
+    tag_names = [t["name"] for t in sent["common"]["hash_tag"]]
+    assert tag_names == ["存在的话题"]
+    assert "#存在的话题[话题]#" in sent["common"]["desc"]
+    assert "不存在的话题" not in sent["common"]["desc"]

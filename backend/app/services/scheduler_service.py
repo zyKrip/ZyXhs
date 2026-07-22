@@ -108,6 +108,10 @@ def _clean_topics(value: Any) -> list[str]:
 
 def _apply_publish_options(note_info: dict[str, Any], options: dict[str, Any]) -> None:
     topics = _clean_topics(options.get("topics"))
+    if not topics:
+        draft_tags = options.get("draft_tags")
+        if isinstance(draft_tags, list):
+            topics = _clean_topics([t.get("name") for t in draft_tags if isinstance(t, dict)])
     if topics:
         note_info["topics"] = topics
     location = options.get("location")
@@ -506,6 +510,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
     db.flush()
 
     # Try AI rewrite title + body (non-fatal)
+    topic_tags: list[str] = []
     try:
         model_config, api_key = _get_text_model_for_user(db, task.user_id)
         if model_config:
@@ -543,6 +548,18 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
                     draft.title = titles[0]
             except Exception:
                 pass
+            try:
+                topic_tags = client.generate_tags(
+                    model_config=model_config,
+                    api_key=api_key,
+                    title=draft.title,
+                    body=draft.body,
+                    count=5,
+                )
+                if topic_tags:
+                    draft.tags = [{"id": "", "name": tag} for tag in topic_tags]
+            except Exception:
+                topic_tags = []
     except Exception:
         pass
 
@@ -605,6 +622,7 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
         title=draft.title,
         body=draft.body,
         publish_mode="immediate",
+        publish_options=json.dumps({"topics": topic_tags}, ensure_ascii=False, separators=(",", ":")) if topic_tags else "{}",
         status="publishing",
     )
     db.add(job)
@@ -631,6 +649,8 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
             "type": 1,
             "postTime": None,
         }
+        if topic_tags:
+            note_info["topics"] = topic_tags
         result = creator_adapter.post_note(note_info)
         job.status = "published"
         job.external_note_id = ""

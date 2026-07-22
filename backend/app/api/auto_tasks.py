@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import random
 from typing import Any, Optional
 
@@ -436,7 +437,23 @@ def run_auto_task(
     except Exception:
         pass  # title rewrite failure is not fatal
 
+    # 5c. Generate topic tags so the published note carries real XHS 话题 (non-fatal)
+    topic_tags: list[str] = []
+    try:
+        topic_tags = text_client.generate_tags(
+            model_config=model_config,
+            api_key=api_key,
+            title=draft.title,
+            body=draft.body,
+            count=5,
+        )
+    except Exception:
+        pass
+    if topic_tags:
+        draft.tags = [{"id": "", "name": tag} for tag in topic_tags]
+
     tracking_task.progress = 80
+    tracking_task.payload = {**(tracking_task.payload or {}), "tags_generated": len(topic_tags)}
     db.flush()
 
     # 6. Create a PublishJob with the Creator account
@@ -448,6 +465,7 @@ def run_auto_task(
         title=draft.title,
         body=draft.body,
         publish_mode="immediate",
+        publish_options=json.dumps({"topics": topic_tags}, ensure_ascii=False, separators=(",", ":")) if topic_tags else "{}",
         status="pending",
     )
     db.add(publish_job)

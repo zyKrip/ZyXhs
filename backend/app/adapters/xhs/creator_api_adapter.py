@@ -134,22 +134,27 @@ class XhsCreatorApiAdapter:
             note_info.get("type", 1),
             note_info["image_file_infos"],
         )
+        # Topics that cannot be resolved are skipped so one bad AI-generated tag
+        # doesn't fail the whole publish
         for topic in note_info.get("topics") or []:
             if not isinstance(topic, str) or not topic.strip():
                 continue
-            success, message, topic_payload = api.get_topic(topic.strip(), cookies)
-            if not success:
-                raise RuntimeError(message or "Creator topic lookup failed")
-            topic_items = (topic_payload.get("data") or {}).get("topic_info_dtos") or []
-            if not topic_items:
-                raise RuntimeError(f"未找到话题{topic}")
-            item = topic_items[0]
-            insert_topic = {
-                "id": item["id"],
-                "link": item.get("link", ""),
-                "name": item["name"],
-                "type": "topic",
-            }
+            try:
+                success, _message, topic_payload = api.get_topic(topic.strip(), cookies)
+                if not success:
+                    continue
+                topic_items = (topic_payload.get("data") or {}).get("topic_info_dtos") or []
+                if not topic_items:
+                    continue
+                item = topic_items[0]
+                insert_topic = {
+                    "id": item["id"],
+                    "link": item.get("link", ""),
+                    "name": item["name"],
+                    "type": "topic",
+                }
+            except Exception:
+                continue
             data["common"]["hash_tag"].append(insert_topic)
             data["common"]["desc"] += f" #{insert_topic['name']}[话题]# "
         raw_data = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
