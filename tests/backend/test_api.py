@@ -6605,3 +6605,59 @@ def test_generate_note_parses_decorated_markers(monkeypatch):
         model_config=None, api_key="key", topic="早餐", reference="", instruction=""
     )
     assert result == {"title": "早餐灵感", "body": "第一段。\n第二段。"}
+
+
+def test_enrich_note_with_detail_fills_content_and_images():
+    from backend.app.api.auto_tasks import _enrich_note_with_detail
+
+    class FakeAdapter:
+        def get_note_info(self, url):
+            return True, "ok", {
+                "data": {
+                    "items": [
+                        {
+                            "note_card": {
+                                "note_id": "n1",
+                                "display_title": "详情标题",
+                                "desc": "这是详情接口返回的完整正文。",
+                                "image_list": [
+                                    {"url_default": "https://img.example.com/1.jpg"},
+                                    {"url_default": "https://img.example.com/2.jpg"},
+                                ],
+                            }
+                        }
+                    ]
+                }
+            }
+
+    search_note = {
+        "note_id": "n1",
+        "note_url": "https://www.xiaohongshu.com/explore/n1?xsec_token=t",
+        "title": "搜索标题",
+        "content": "",
+        "image_urls": ["https://img.example.com/cover.jpg"],
+        "likes": 10,
+    }
+    enriched = _enrich_note_with_detail(FakeAdapter(), search_note)
+
+    assert enriched["content"] == "这是详情接口返回的完整正文。"
+    assert enriched["title"] == "详情标题"
+    assert len(enriched["image_urls"]) == 2
+    assert enriched["likes"] == 10  # untouched fields preserved
+
+
+def test_enrich_note_with_detail_falls_back_on_failure():
+    from backend.app.api.auto_tasks import _enrich_note_with_detail
+
+    class FailingAdapter:
+        def get_note_info(self, url):
+            raise RuntimeError("network down")
+
+    class UnsuccessfulAdapter:
+        def get_note_info(self, url):
+            return False, "blocked", {}
+
+    note = {"note_id": "n1", "note_url": "https://example.com/n1", "content": "", "title": "原标题"}
+    assert _enrich_note_with_detail(FailingAdapter(), note) == note
+    assert _enrich_note_with_detail(UnsuccessfulAdapter(), note) == note
+    assert _enrich_note_with_detail(FailingAdapter(), {"note_url": "", "content": ""}) == {"note_url": "", "content": ""}

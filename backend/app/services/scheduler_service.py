@@ -490,6 +490,11 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
         key=lambda n: sum([n.get("likes", 0), n.get("collects", 0), n.get("comments", 0), n.get("shares", 0)]),
     )
 
+    # Search cards carry no body text — fetch the note detail for the real content
+    from backend.app.api.auto_tasks import _enrich_note_with_detail
+
+    best = _enrich_note_with_detail(adapter, best)
+
     # Create draft
     draft = AiDraft(
         user_id=task.user_id,
@@ -506,14 +511,26 @@ def _execute_auto_task_background(db: Session, task: AutoTask) -> None:
         if model_config:
             client = OpenAICompatibleTextClient()
             instruction = task.ai_instruction or "改写为原创小红书笔记"
-            rewritten_body = client.rewrite_note(
-                model_config=model_config,
-                api_key=api_key,
-                title=draft.title,
-                body=draft.body,
-                instruction=instruction,
-            )
-            draft.body = rewritten_body
+            if (draft.body or "").strip():
+                draft.body = client.rewrite_note(
+                    model_config=model_config,
+                    api_key=api_key,
+                    title=draft.title,
+                    body=draft.body,
+                    instruction=instruction,
+                )
+            else:
+                # Rewriting empty text makes the model ask for the source instead —
+                # generate a fresh note from the title.
+                generated = client.generate_note(
+                    model_config=model_config,
+                    api_key=api_key,
+                    topic=draft.title or keyword,
+                    reference="",
+                    instruction=instruction,
+                )
+                if generated.get("body"):
+                    draft.body = generated["body"]
             try:
                 titles = client.generate_titles(
                     model_config=model_config,

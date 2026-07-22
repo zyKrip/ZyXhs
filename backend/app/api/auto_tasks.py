@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.platforms.xhs.crawl import _data_items, _normalize_search_item
 from backend.app.api.platforms.xhs.pc import (
     _get_owned_pc_account_cookies,
+    _normalize_detail_payload,
     get_xhs_pc_api_adapter_factory,
 )
 from backend.app.core.database import get_db
@@ -124,6 +125,30 @@ def _get_account_cookies(db: Session, account_id: int) -> str:
     if cookie_version is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Account has no cookies")
     return _cookies_to_string(decrypt_text(cookie_version.encrypted_cookies))
+
+
+def _enrich_note_with_detail(adapter, note: dict[str, Any]) -> dict[str, Any]:
+    """Fetch the note detail to fill in the full body text and complete image list.
+
+    Search results only carry title/cover/metrics — the body (`desc`) exists only
+    in the detail payload. Falls back to the search data on any failure.
+    """
+    note_url = note.get("note_url") or ""
+    if not note_url:
+        return note
+    try:
+        success, _message, raw_payload = adapter.get_note_info(note_url)
+        if not success or not isinstance(raw_payload, dict):
+            return note
+        detail = _normalize_detail_payload(raw_payload, note_url)
+    except Exception:
+        return note
+    enriched = dict(note)
+    for key in ("title", "content", "image_urls", "video_url"):
+        value = detail.get(key)
+        if value:
+            enriched[key] = value
+    return enriched
 
 
 def _calculate_next_run_at(task: AutoTask) -> None:
@@ -322,12 +347,16 @@ def run_auto_task(
         key=lambda n: (n.get("likes", 0) + n.get("collects", 0) + n.get("comments", 0) + n.get("shares", 0)),
     )
 
+    # 3b. Search cards carry no body text — fetch the note detail for the real content
+    best_note = _enrich_note_with_detail(adapter, best_note)
+
     tracking_task.progress = 50
     tracking_task.payload = {
         **(tracking_task.payload or {}),
         "source_note_id": best_note.get("note_id"),
         "source_title": best_note.get("title"),
         "candidates_count": len(candidates),
+        "source_content_length": len(str(best_note.get("content") or "")),
     }
     db.flush()
 
@@ -364,13 +393,28 @@ def run_auto_task(
     text_client = OpenAICompatibleTextClient()
 
     try:
-        rewritten_body = text_client.rewrite_note(
-            model_config=model_config,
-            api_key=api_key,
-            title=draft.title,
-            body=draft.body,
-            instruction=auto_task.ai_instruction or "改写为原创小红书笔记，保持核心信息，提升表达和语感",
-        )
+        if draft.body.strip():
+            rewritten_body = text_client.rewrite_note(
+                model_config=model_config,
+                api_key=api_key,
+                title=draft.title,
+                body=draft.body,
+                instruction=auto_task.ai_instruction or "改写为原创小红书笔记，保持核心信息，提升表达和语感",
+            )
+        else:
+            # No body text available even after the detail fetch — asking the model
+            # to "rewrite" empty text makes it reply with a clarification question,
+            # so generate a fresh note from the title instead.
+            generated = text_client.generate_note(
+                model_config=model_config,
+                api_key=api_key,
+                topic=draft.title or keyword,
+                reference="",
+                instruction=auto_task.ai_instruction or "自然、有信息密度的小红书种草笔记",
+            )
+            rewritten_body = generated.get("body") or ""
+            if not rewritten_body:
+                raise ValueError("AI generated an empty body")
         draft.body = rewritten_body
     except Exception as exc:
         tracking_task.status = "failed"
